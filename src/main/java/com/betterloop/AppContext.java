@@ -18,6 +18,10 @@ public class AppContext implements AutoCloseable {
     private final TagRepository tagRepository;
     private final CheckRepository checkRepository;
 
+    public static Path defaultDbPath() {
+        return Database.defaultPath();
+    }
+
     public AppContext(Path dbPath) throws SQLException {
         this.database = new Database(dbPath);
         this.entryRepository = new EntryRepository(database.connection());
