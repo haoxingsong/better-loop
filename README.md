@@ -5,6 +5,21 @@
 
 BetterLoop 不使用云服务：所有记录保存在本机 SQLite 数据库中，不配置 AI 时全部功能离线可用。
 
+## 安装（Windows）
+
+到 [Releases](https://github.com/haoxingsong/better-loop/releases/latest) 下载 `BetterLoop-<版本>.msi`，双击安装即可。
+安装包是 **per-user 安装**（默认装到 `%LOCALAPPDATA%\BetterLoop`），不需要管理员权限，也不会写入系统目录。
+安装后会创建开始菜单项和桌面快捷方式；从「设置 → 应用」里可以直接卸载。
+
+## 自动更新
+
+应用内置了基于 GitHub Releases 的更新器：
+
+- 每次启动时会静默检查一次（可在「设置 → 版本与更新」里关掉「启动时自动检查更新」）。
+- 发现新版本时弹窗提示，三个按钮：**立即更新** / **稍后提醒** / **跳过此版本**（跳过的版本会记在本地，之后不再提示，除非点「立即检查更新」）。
+- 点「立即更新」后显示下载进度，下载完成做 SHA-256 校验（与 GitHub 附件 digest 比对），校验通过再启动 `msiexec` 静默安装，安装完成后重新打开应用即是新版本。
+- 安装包优先选 `.msi`，没有 msi 时回退到 `.jar`。手工检查入口在「设置 → 版本与更新 → 立即检查更新」。
+
 ## 功能特性
 
 - **今日工作台**：三类记录分开录入，每条可打多个标签，一天可以记多条；可以选择过去日期补记。
@@ -12,7 +27,7 @@ BetterLoop 不使用云服务：所有记录保存在本机 SQLite 数据库中�
 - **历史记录**：按日期区间、关键词、标签、类型筛选；双击即可编辑，删除有二次确认。
 - **统计分析**：近一周 / 近一月 / 自定义区间，按标签聚合，输出高频问题标签（同标签 ≥3 次）、高频做得好内容、改进成功率、顽固问题清单（连续 ≥3 天失败，或 ≥3 天未确认），并配趋势折线图、类型饼图、标签柱状图。
 - **xlsx 导入导出**：一键生成导入模板，导入时逐行校验、非法行跳过并汇总原因、重复数据自动跳过；导出格式与模板一致，可用于备份和迁移。
-- **设置**：标签增删（预置 7 个 + 自定义）、AI 配置与连接测试、数据库位置展示。
+- **设置**：标签增删（预置 7 个 + 自定义）、AI 配置与连接测试、版本与更新（当前版本、自动检查开关、立即检查更新）、数据库位置展示。
 - **AI 深度分析（可选）**：配置任意 OpenAI 兼容接口（如 DeepSeek）后，统计页可把所选时间段的记录交给模型，生成问题本质、好习惯模式、具体改进建议。
 
 ## 界面截图
@@ -114,19 +129,36 @@ mvn clean package
 产物：
 
 - `target/betterloop.jar`：普通 jar（需要自行提供 JavaFX 依赖）。
-- `target/betterloop-1.0.0-all.jar`：包含 JavaFX、SQLite、POI 的 fat jar，可直接运行：
+- `target/betterloop-1.1.0-all.jar`：包含 JavaFX、SQLite、POI 的 fat jar，可直接运行：
 
 ```bash
-java -jar target/betterloop-1.0.0-all.jar
+java -jar target/betterloop-1.1.0-all.jar
 ```
 
 fat jar 的入口是 `com.betterloop.Launcher`，因此不依赖模块路径也能启动 JavaFX。
 
-需要原生安装包时可进一步用 jpackage 打成 exe/msi（需本机安装对应打包工具链）：
+### 打 MSI 安装包
 
-```bash
-jpackage --name BetterLoop --input target --main-jar betterloop.jar --main-class com.betterloop.Launcher --type app-image
+需要 JDK 17 自带的 `jpackage` 和 WiX 3.x（把 WiX 的 `candle.exe` / `light.exe` 目录加到 `PATH` 即可，不需要安装）：
+
+```powershell
+# 1. 先把 fat jar 放进只含安装内容的目录
+Remove-Item target\jpackage-input -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory target\jpackage-input | Out-Null
+Copy-Item target\betterloop-1.1.0-all.jar target\jpackage-input\
+
+# 2. 打 MSI（per-user 安装 + 目录选择 + 开始菜单 + 桌面快捷方式）
+jpackage --type msi --name BetterLoop --app-version 1.1.0 `
+  --input target\jpackage-input --main-jar betterloop-1.1.0-all.jar `
+  --main-class com.betterloop.Launcher --dest target\installer `
+  --vendor haoxingsong --description "BetterLoop - daily self-reflection journal" `
+  --win-per-user-install --win-dir-chooser --win-menu --win-shortcut --win-menu-group BetterLoop `
+  --java-options "-Dfile.encoding=UTF-8"
 ```
+
+产物是 `target/installer/BetterLoop-1.1.0.msi`。版本号取自 `pom.xml`，同一版本重复打包会被 MSI 认定为同一产品，改版本请先改 `pom.xml`。
+
+只想要免安装目录（绿色版）时把 `--type msi` 换成 `--type app-image`，产物在 `target/jpackage-image/`。
 
 ## 测试
 
@@ -134,13 +166,14 @@ jpackage --name BetterLoop --input target --main-jar betterloop.jar --main-class
 mvn test
 ```
 
-当前 27 个用例，覆盖：
+当前 33 个用例，覆盖：
 
 - 数据层：CRUD、标签级联、重复判定、筛选、未确认改进项查询。
 - 统计聚合：标签聚合、高频问题、成功率与占比、每日趋势补齐 0、顽固问题（连续失败 / 长期未确认）、成功率时间序列、高频内容。
 - xlsx：模板列头、合法行解析、非法行报错文案、导出→导入往返一致、导入写库与重复跳过。
 - 端到端：录入三类条目 → 次日确认 → 一周统计 → 导出 → 清空 → 导入还原。
-- 设置：默认值、保存读取、Key 掩码、接口地址补全、提示词内容。
+- 设置：默认值、保存读取、Key 掩码、接口地址补全、提示词内容、更新相关字段。
+- 更新：版本号解析与比较、release JSON 解析、安装包选择（msi 优先）、版本新旧判断。
 
 ## 项目结构
 
@@ -151,10 +184,12 @@ betterloop
 │   ├── BetterLoopApp.java          # JavaFX 入口
 │   ├── Launcher.java               # fat jar 启动类
 │   ├── AppContext.java             # 数据库、仓储、服务装配
+│   ├── AppVersion.java             # 当前版本号（读 build.properties）
+│   ├── update/                     # 版本解析、GitHub Releases 检查/下载/安装
 │   ├── model/                      # Entry / EntryType / Tag / ImprovementCheck / Settings
 │   ├── db/                         # Database + 三个仓储（SQLite）
 │   ├── service/                    # 统计聚合 / xlsx / 导入 / AI / 设置
-│   └── ui/                         # 今日、历史、统计、导入导出、设置、公共组件
+│   └── ui/                         # 今日、历史、统计、导入导出、设置、更新弹窗、公共组件
 ├── src/main/resources/style.css
 ├── src/test/java/com/betterloop    # 单元测试 + 端到端测试 + 界面预览工具
 └── docs/screenshots                # README 截图

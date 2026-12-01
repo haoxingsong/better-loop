@@ -1,6 +1,7 @@
 package com.betterloop.ui;
 
 import com.betterloop.AppContext;
+import com.betterloop.AppVersion;
 import com.betterloop.model.Settings;
 import javafx.concurrent.Task;
 import javafx.geometry.Insets;
@@ -36,6 +37,9 @@ public class SettingsView extends BorderPane implements Refreshable {
     private final TextField modelField = new TextField();
     private final Label aiStatus = new Label();
     private final Label tagStatus = new Label();
+    private final CheckBox autoUpdate = new CheckBox("启动时自动检查更新（GitHub Releases）");
+    private final Label versionLabel = new Label();
+    private final Label updateStatus = new Label();
 
     public SettingsView(AppContext ctx) {
         this.ctx = ctx;
@@ -47,7 +51,7 @@ public class SettingsView extends BorderPane implements Refreshable {
     }
 
     private Node buildBody() {
-        VBox host = new VBox(16, tagCard(), aiCard(), databaseCard());
+        VBox host = new VBox(16, tagCard(), aiCard(), updateCard(), databaseCard());
         host.setPadding(new Insets(14, 2, 20, 2));
 
         ScrollPane scroll = new ScrollPane(host);
@@ -103,6 +107,24 @@ public class SettingsView extends BorderPane implements Refreshable {
                 aiEnabled, grid, buttons);
     }
 
+    private VBox updateCard() {
+        versionLabel.getStyleClass().add("hint");
+        autoUpdate.setOnAction(e -> saveUpdatePreference());
+        updateStatus.getStyleClass().add("hint");
+
+        Button checkButton = UiUtils.secondary("立即检查更新");
+        checkButton.setOnAction(e -> UpdateDialogs.checkManually(
+                getScene() == null ? null : getScene().getWindow(), ctx));
+
+        HBox row = new HBox(12, autoUpdate, checkButton, updateStatus);
+        row.setAlignment(Pos.CENTER_LEFT);
+
+        return UiUtils.card("版本与更新",
+                versionLabel,
+                row,
+                UiUtils.hint("有新版本时启动会弹窗提示，可直接在应用内下载 MSI 并静默安装，不需要自己去 GitHub 下载。"));
+    }
+
     private VBox databaseCard() {
         Label path = new Label(ctx.dbPath().toString());
         path.getStyleClass().add("hint");
@@ -130,6 +152,18 @@ public class SettingsView extends BorderPane implements Refreshable {
         apiKeyField.setText(settings.apiKey());
         modelField.setText(settings.model());
         aiStatus.setText(settings.usable() ? "已配置（Key：" + settings.maskedKey() + "）" : "未启用");
+        versionLabel.setText("当前版本：v" + AppVersion.current()
+                + (settings.skippedVersion().isBlank() ? "" : "　已跳过版本：" + settings.skippedVersion()));
+        autoUpdate.setSelected(settings.autoCheckUpdates());
+    }
+
+    private void saveUpdatePreference() {
+        try {
+            ctx.settings().save(ctx.settings().load().withAutoCheckUpdates(autoUpdate.isSelected()));
+            updateStatus.setText(autoUpdate.isSelected() ? "已开启自动检查" : "已关闭自动检查");
+        } catch (IOException e) {
+            UiUtils.error("保存更新设置失败：" + e.getMessage());
+        }
     }
 
     private void addTag() {
@@ -176,8 +210,10 @@ public class SettingsView extends BorderPane implements Refreshable {
             UiUtils.warn("启用 AI 分析需要填写 API Key；也可以先保持关闭，离线使用其他功能");
             return;
         }
+        Settings current = ctx.settings().load();
         Settings settings = new Settings(aiEnabled.isSelected(), baseUrlField.getText(),
-                apiKeyField.getText(), modelField.getText());
+                apiKeyField.getText(), modelField.getText(),
+                autoUpdate.isSelected(), current.skippedVersion());
         try {
             ctx.settings().save(settings);
             aiStatus.setText("已保存（Key：" + settings.maskedKey() + "）");

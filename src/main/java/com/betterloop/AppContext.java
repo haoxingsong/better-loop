@@ -6,6 +6,7 @@ import com.betterloop.db.EntryRepository;
 import com.betterloop.db.TagRepository;
 import com.betterloop.service.AiAnalysisService;
 import com.betterloop.service.SettingsService;
+import com.betterloop.update.UpdateService;
 
 import java.nio.file.Path;
 import java.sql.SQLException;
@@ -21,6 +22,7 @@ public class AppContext implements AutoCloseable {
     private final CheckRepository checkRepository;
     private final SettingsService settingsService;
     private final AiAnalysisService aiAnalysisService;
+    private final UpdateService updateService;
 
     public static Path defaultDbPath() {
         return Database.defaultPath();
@@ -33,6 +35,7 @@ public class AppContext implements AutoCloseable {
         this.checkRepository = new CheckRepository(database.connection());
         this.settingsService = new SettingsService();
         this.aiAnalysisService = new AiAnalysisService();
+        this.updateService = new UpdateService();
     }
 
     public Database database() {
@@ -61,6 +64,10 @@ public class AppContext implements AutoCloseable {
 
     public AiAnalysisService ai() {
         return aiAnalysisService;
+    }
+
+    public UpdateService updater() {
+        return updateService;
     }
 
     @Override

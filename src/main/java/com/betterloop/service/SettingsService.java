@@ -44,7 +44,9 @@ public class SettingsService {
                 Boolean.parseBoolean(properties.getProperty("ai.enabled", "false")),
                 properties.getProperty("ai.baseUrl", Settings.DEFAULT_BASE_URL),
                 properties.getProperty("ai.apiKey", ""),
-                properties.getProperty("ai.model", Settings.DEFAULT_MODEL));
+                properties.getProperty("ai.model", Settings.DEFAULT_MODEL),
+                Boolean.parseBoolean(properties.getProperty("update.autoCheck", "true")),
+                properties.getProperty("update.skippedVersion", ""));
     }
 
     public void save(Settings settings) throws IOException {
@@ -57,6 +59,8 @@ public class SettingsService {
         properties.setProperty("ai.baseUrl", settings.baseUrl());
         properties.setProperty("ai.apiKey", settings.apiKey());
         properties.setProperty("ai.model", settings.model());
+        properties.setProperty("update.autoCheck", String.valueOf(settings.autoCheckUpdates()));
+        properties.setProperty("update.skippedVersion", settings.skippedVersion());
         try (OutputStream out = Files.newOutputStream(configPath)) {
             properties.store(out, "BetterLoop local settings - do not commit this file");
         }

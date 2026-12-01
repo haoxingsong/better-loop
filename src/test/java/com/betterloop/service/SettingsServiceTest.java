@@ -30,6 +30,8 @@ class SettingsServiceTest {
         assertEquals(Settings.DEFAULT_MODEL, settings.model());
         assertEquals("", settings.apiKey());
         assertFalse(settings.usable());
+        assertTrue(settings.autoCheckUpdates());
+        assertEquals("", settings.skippedVersion());
     }
 
     @Test
@@ -45,6 +47,14 @@ class SettingsServiceTest {
         assertEquals("sk-test-123456", loaded.apiKey());
         assertTrue(loaded.usable());
         assertEquals("sk-t****3456", loaded.maskedKey());
+        assertTrue(loaded.autoCheckUpdates());
+
+        // 关闭自动检查并跳过某个版本后，重新读取仍保持一致
+        service.save(loaded.withAutoCheckUpdates(false).withSkippedVersion("1.2.0"));
+        Settings reloaded = service.load();
+        assertFalse(reloaded.autoCheckUpdates());
+        assertEquals("1.2.0", reloaded.skippedVersion());
+        assertEquals("sk-test-123456", reloaded.apiKey());
     }
 
     @Test

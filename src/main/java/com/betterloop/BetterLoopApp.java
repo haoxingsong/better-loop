@@ -2,8 +2,10 @@ package com.betterloop;
 
 import com.betterloop.ui.MainView;
 import com.betterloop.ui.UiUtils;
+import com.betterloop.ui.UpdateDialogs;
 import com.betterloop.AppContext;
 import javafx.application.Application;
+import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.stage.Stage;
 
@@ -34,6 +36,9 @@ public class BetterLoopApp extends Application {
         stage.setMinHeight(680);
         stage.setScene(scene);
         stage.show();
+
+        // 启动后静默检查更新，有新版本才弹窗
+        Platform.runLater(() -> UpdateDialogs.checkOnStartup(stage, context));
     }
 
     @Override
