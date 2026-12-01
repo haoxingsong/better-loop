@@ -114,6 +114,18 @@
     -fx-font-size: 12px;
 }
 
+.type-good {
+    -fx-text-fill: #2F8F5B;
+}
+
+.type-bad {
+    -fx-text-fill: #D9453D;
+}
+
+.type-improve {
+    -fx-text-fill: #B7791F;
+}
+
 .stat-value {
     -fx-font-size: 24px;
     -fx-font-weight: bold;

@@ -16,6 +16,8 @@ public class MainView extends BorderPane {
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         TodayView todayView = new TodayView(context);
         tabs.getTabs().add(tab("今日", todayView, todayView));
+        HistoryView historyView = new HistoryView(context);
+        tabs.getTabs().add(tab("历史", historyView, historyView));
         setCenter(tabs);
     }
 
