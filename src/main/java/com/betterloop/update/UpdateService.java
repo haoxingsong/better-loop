@@ -6,13 +6,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.URI;
+import java.net.URL;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -158,18 +161,28 @@ public class UpdateService {
             candidates.add(asset.browserUrl());
         }
         UpdateException failure = null;
-        for (String url : candidates) {
+        for (int i = 0; i < candidates.size(); i++) {
+            if (i > 0) {
+                cleanup(temp); // 换地址重下，之前的半截文件作废
+            }
             try {
-                transfer(url, temp, asset, progress);
+                transfer(candidates.get(i), temp, asset, progress);
                 failure = null;
                 break;
             } catch (UpdateException e) {
                 failure = e;
-                cleanup(temp);
             }
         }
         if (failure != null) {
+            cleanup(temp);
             throw failure;
+        }
+        if (!asset.digest().isBlank()) {
+            String actual = "sha256:" + HexFormat.of().formatHex(sha256Of(temp));
+            if (!actual.equalsIgnoreCase(asset.digest())) {
+                cleanup(temp);
+                throw new UpdateException("安装包校验失败，可能下载不完整，请重试");
+            }
         }
         try {
             Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
@@ -181,65 +194,131 @@ public class UpdateService {
         return target;
     }
 
+    /**
+     * 单个地址的下载：断点续传 + 读超时 + 重试，网络抖动时不会从头再来。
+     */
     private void transfer(String url, Path temp, Asset asset, Consumer<Integer> progress) throws UpdateException {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofMinutes(10))
-                .header("Accept", "application/octet-stream")
-                .header("User-Agent", "BetterLoop-Updater")
-                .GET()
-                .build();
-        for (int attempt = 1; attempt <= 2; attempt++) {
+        long total = asset.size();
+        IOException last = null;
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            long done;
             try {
-                HttpResponse<InputStream> response = client.send(request,
-                        HttpResponse.BodyHandlers.ofInputStream());
-                if (response.statusCode() != 200) {
-                    throw new UpdateException("下载失败（HTTP " + response.statusCode() + "）");
+                done = Files.exists(temp) ? Files.size(temp) : 0;
+            } catch (IOException e) {
+                cleanup(temp);
+                done = 0;
+            }
+            if (total > 0 && done == total) {
+                return;
+            }
+            if (total > 0 && done > total) {
+                cleanup(temp);
+                done = 0;
+            }
+            HttpURLConnection connection = null;
+            try {
+                connection = open(url, done);
+                int code = connection.getResponseCode();
+                if (code == 200 && done > 0) {
+                    // 服务器不支持断点，之前的半截文件作废，从头来
+                    cleanup(temp);
+                    done = 0;
+                } else if (code != 200 && code != 206) {
+                    throw new IOException("HTTP " + code);
                 }
-                long total = response.headers().firstValueAsLong("Content-Length").orElse(asset.size());
-                MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
-                long read = 0;
+                if (total <= 0) {
+                    total = connection.getContentLengthLong() > 0
+                            ? connection.getContentLengthLong() + done
+                            : 0;
+                }
+                long written = done;
                 int lastPercent = -1;
-                try (InputStream in = response.body(); OutputStream out = Files.newOutputStream(temp)) {
+                try (InputStream in = connection.getInputStream();
+                     OutputStream out = Files.newOutputStream(temp, StandardOpenOption.CREATE,
+                             StandardOpenOption.APPEND)) {
                     byte[] buffer = new byte[64 * 1024];
                     int len;
                     while ((len = in.read(buffer)) > 0) {
                         out.write(buffer, 0, len);
-                        sha256.update(buffer, 0, len);
-                        read += len;
+                        written += len;
                         if (total > 0) {
-                            int percent = (int) Math.min(99, read * 100 / total);
+                            int percent = (int) Math.min(99, written * 100 / total);
                             if (percent != lastPercent) {
                                 lastPercent = percent;
                                 progress.accept(percent);
                             }
                         }
                     }
+                } finally {
+                    connection.disconnect();
                 }
-                if (!asset.digest().isBlank()) {
-                    String actual = "sha256:" + HexFormat.of().formatHex(sha256.digest());
-                    if (!actual.equalsIgnoreCase(asset.digest())) {
-                        throw new UpdateException("安装包校验失败，可能下载不完整，请重试");
-                    }
+                long size = Files.size(temp);
+                if (total > 0 && size < total) {
+                    throw new IOException("连接中断（已下载 " + size + "/" + total + " 字节）");
                 }
                 return;
-            } catch (UpdateException e) {
-                if (e.getMessage() != null && e.getMessage().startsWith("安装包校验失败")) {
-                    throw e;
+            } catch (IOException e) {
+                last = e;
+                if (connection != null) {
+                    connection.disconnect();
                 }
-                if (attempt == 2) {
-                    throw e;
+                if (attempt < 5) {
+                    sleep(500L * attempt);
                 }
-                cleanup(temp);
-            } catch (Exception e) {
-                if (attempt == 2) {
-                    if (e instanceof InterruptedException) {
-                        Thread.currentThread().interrupt();
-                        throw new UpdateException("下载被中断", e);
-                    }
-                    throw new UpdateException("下载失败：" + e.getMessage(), e);
-                }
-                cleanup(temp);
             }
+        }
+        throw new UpdateException("下载失败：" + (last == null ? "未知错误" : last.getMessage()), last);
+    }
+
+    private HttpURLConnection open(String url, long alreadyHave) throws IOException {
+        String current = url;
+        for (int hop = 0; hop < 5; hop++) {
+            HttpURLConnection connection = (HttpURLConnection) new URL(current).openConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(15_000);
+            connection.setReadTimeout(30_000);
+            connection.setRequestProperty("Accept", "application/octet-stream");
+            connection.setRequestProperty("User-Agent", "BetterLoop-Updater");
+            if (alreadyHave > 0) {
+                connection.setRequestProperty("Range", "bytes=" + alreadyHave + "-");
+            }
+            int code = connection.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String location = connection.getHeaderField("Location");
+                connection.disconnect();
+                if (location == null || location.isBlank()) {
+                    throw new IOException("重定向缺少地址");
+                }
+                current = location;
+                continue;
+            }
+            return connection;
+        }
+        throw new IOException("重定向次数过多");
+    }
+
+    private static byte[] sha256Of(Path file) throws UpdateException {
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+            try (InputStream in = Files.newInputStream(file)) {
+                byte[] buffer = new byte[64 * 1024];
+                int len;
+                while ((len = in.read(buffer)) > 0) {
+                    digest.update(buffer, 0, len);
+                }
+            }
+        } catch (Exception e) {
+            throw new UpdateException("校验安装包失败：" + e.getMessage(), e);
+        }
+        return digest.digest();
+    }
+
+    private static void sleep(long millis) {
+        try {
+            Thread.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
