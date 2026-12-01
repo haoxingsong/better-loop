@@ -4,12 +4,14 @@ import com.betterloop.db.CheckRepository;
 import com.betterloop.db.Database;
 import com.betterloop.db.EntryRepository;
 import com.betterloop.db.TagRepository;
+import com.betterloop.service.AiAnalysisService;
+import com.betterloop.service.SettingsService;
 
 import java.nio.file.Path;
 import java.sql.SQLException;
 
 /**
- * 应用上下文：持有数据库连接与各仓储，供所有页面共享。
+ * 应用上下文：持有数据库连接、各仓储与服务，供所有页面共享。
  */
 public class AppContext implements AutoCloseable {
 
@@ -17,6 +19,8 @@ public class AppContext implements AutoCloseable {
     private final EntryRepository entryRepository;
     private final TagRepository tagRepository;
     private final CheckRepository checkRepository;
+    private final SettingsService settingsService;
+    private final AiAnalysisService aiAnalysisService;
 
     public static Path defaultDbPath() {
         return Database.defaultPath();
@@ -27,6 +31,8 @@ public class AppContext implements AutoCloseable {
         this.entryRepository = new EntryRepository(database.connection());
         this.tagRepository = new TagRepository(database.connection());
         this.checkRepository = new CheckRepository(database.connection());
+        this.settingsService = new SettingsService();
+        this.aiAnalysisService = new AiAnalysisService();
     }
 
     public Database database() {
@@ -47,6 +53,14 @@ public class AppContext implements AutoCloseable {
 
     public CheckRepository checks() {
         return checkRepository;
+    }
+
+    public SettingsService settings() {
+        return settingsService;
+    }
+
+    public AiAnalysisService ai() {
+        return aiAnalysisService;
     }
 
     @Override

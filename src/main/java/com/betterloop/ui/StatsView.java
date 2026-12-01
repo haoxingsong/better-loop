@@ -4,8 +4,10 @@ import com.betterloop.AppContext;
 import com.betterloop.model.Entry;
 import com.betterloop.model.EntryType;
 import com.betterloop.model.ImprovementCheck;
+import com.betterloop.model.Settings;
 import com.betterloop.service.StatsService;
 import javafx.collections.FXCollections;
+import javafx.concurrent.Task;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -21,6 +23,8 @@ import javafx.scene.control.DatePicker;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.Separator;
+import javafx.scene.control.TextArea;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -52,8 +56,10 @@ public class StatsView extends BorderPane implements Refreshable {
 
     private final HBox summaryRow = new HBox(12);
     private final LineChart<String, Number> dailyChart;
+    private final NumberAxis dailyYAxis = integerAxis();
     private final PieChart typePie = new PieChart();
     private final BarChart<String, Number> tagChart;
+    private final NumberAxis tagYAxis = integerAxis();
     private final LineChart<String, Number> successChart;
     private final VBox goodTagList = new VBox(6);
     private final VBox badTagList = new VBox(6);
@@ -61,20 +67,23 @@ public class StatsView extends BorderPane implements Refreshable {
     private final VBox contentList = new VBox(6);
     private final VBox stubbornList = new VBox(6);
 
+    private final Button aiButton = UiUtils.primary("AI 深度分析");
+    private final TextArea aiResult = new TextArea();
+    private final Label aiStatus = new Label("还没有分析结果");
+
     private StatsService.Stats currentStats;
+    private List<Entry> currentEntries = List.of();
+    private Map<Long, ImprovementCheck> currentChecks = Map.of();
+    private ScrollPane pageScroll;
 
     public StatsView(AppContext ctx) {
         this.ctx = ctx;
-        NumberAxis dailyYAxis = new NumberAxis();
-        dailyYAxis.setTickUnit(1);
-        dailyYAxis.setMinorTickCount(0);
-        dailyYAxis.setForceZeroInRange(true);
         dailyChart = new LineChart<>(new CategoryAxis(), dailyYAxis);
         dailyChart.setAnimated(false);
         dailyChart.setPrefHeight(260);
         dailyChart.setCreateSymbols(true);
 
-        tagChart = new BarChart<>(new CategoryAxis(), integerAxis());
+        tagChart = new BarChart<>(new CategoryAxis(), tagYAxis);
         tagChart.setAnimated(false);
         tagChart.setPrefHeight(300);
 
@@ -129,10 +138,14 @@ public class StatsView extends BorderPane implements Refreshable {
     }
 
     /**
-     * AI 分析按钮由设置页的能力决定，子类/后续版本会替换这里的内容。
+     * AI 深度分析按钮：未配置时置灰并给出提示。
      */
     protected Node buildAiButtonHolder() {
-        return new HBox();
+        aiButton.setOnAction(e -> runAiAnalysis());
+        aiStatus.getStyleClass().add("hint");
+        HBox box = new HBox(10, aiStatus, aiButton);
+        box.setAlignment(Pos.CENTER_RIGHT);
+        return box;
     }
 
     private Node buildBody() {
@@ -152,7 +165,8 @@ public class StatsView extends BorderPane implements Refreshable {
                         listCard("频繁需要改进的标签", improveTagList)),
                 new HBox(16,
                         listCard("高频做得好内容", contentList),
-                        listCard("顽固问题", stubbornList)));
+                        listCard("顽固问题", stubbornList)),
+                aiCard());
         host.setPadding(new Insets(0, 2, 20, 2));
 
         HBox row = (HBox) host.getChildren().get(4);
@@ -168,7 +182,18 @@ public class StatsView extends BorderPane implements Refreshable {
         scroll.setFitToWidth(true);
         scroll.setStyle("-fx-background-color: transparent;");
         scroll.getStyleClass().add("page-scroll");
+        pageScroll = scroll;
         return scroll;
+    }
+
+    private VBox aiCard() {
+        aiResult.setEditable(false);
+        aiResult.setWrapText(true);
+        aiResult.setPrefRowCount(10);
+        aiResult.setPromptText("启用 AI 分析后点击右上角「AI 深度分析」，这里会显示语义级的总结与建议。");
+        VBox card = UiUtils.card("AI 深度分析结果", aiResult);
+        card.setId("aiCard");
+        return card;
     }
 
     private VBox chartCard(String title, Node chart) {
@@ -200,10 +225,73 @@ public class StatsView extends BorderPane implements Refreshable {
             Map<Long, ImprovementCheck> checks = ctx.checks().mapAll();
             StatsService.Stats stats = StatsService.compute(from, to, entries, checks, LocalDate.now());
             currentStats = stats;
+            currentEntries = entries;
+            currentChecks = checks;
             render(stats);
+            updateAiAvailability();
         } catch (SQLException e) {
             UiUtils.error("统计失败：" + e.getMessage());
         }
+    }
+
+    private void updateAiAvailability() {
+        Settings settings = ctx.settings().load();
+        boolean usable = settings.usable();
+        aiButton.setDisable(!usable);
+        aiButton.setTooltip(new Tooltip(usable
+                ? "把当前时间段的记录发给 AI 做语义分析"
+                : "先在「设置」页启用 AI 分析并填写 API Key"));
+        if (!usable && aiResult.getText().isEmpty()) {
+            aiStatus.setText("AI 未配置（可选）");
+        }
+    }
+
+    private void runAiAnalysis() {
+        Settings settings = ctx.settings().load();
+        if (!settings.usable()) {
+            UiUtils.info("AI 分析是可选功能：请先在「设置」页启用，并填写 Base URL、API Key 和模型名。");
+            return;
+        }
+        if (currentStats == null || currentStats.total() == 0) {
+            UiUtils.warn("当前时间段还没有记录，先记录几天再来分析吧");
+            return;
+        }
+        boolean agreed = UiUtils.confirm("把记录内容发送给第三方 API？",
+                "本次分析会把 " + currentStats.from() + " ~ " + currentStats.to() + " 的记录文本发送到：\n"
+                        + settings.baseUrl() + "\n\n只发送记录内容与统计数字，不会上传数据库文件。确认继续吗？");
+        if (!agreed) {
+            return;
+        }
+        StatsService.Stats stats = currentStats;
+        List<Entry> entries = currentEntries;
+        Map<Long, ImprovementCheck> checks = currentChecks;
+
+        aiButton.setDisable(true);
+        aiStatus.setText("正在分析…");
+        Task<String> task = new Task<>() {
+            @Override
+            protected String call() throws Exception {
+                return ctx.ai().analyze(settings, stats, entries, checks);
+            }
+        };
+        task.setOnSucceeded(e -> {
+            aiButton.setDisable(false);
+            aiStatus.setText("分析完成，结果在最下方");
+            aiResult.setText(task.getValue());
+            if (pageScroll != null) {
+                pageScroll.setVvalue(1.0);
+            }
+        });
+        task.setOnFailed(e -> {
+            aiButton.setDisable(false);
+            String message = task.getException() == null ? "未知错误" : task.getException().getMessage();
+            aiStatus.setText("分析失败，可稍后重试");
+            UiUtils.error("AI 分析失败：" + message
+                    + "\n\n基础统计功能不受影响，可以继续使用。");
+        });
+        Thread thread = new Thread(task, "ai-analysis");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     public StatsService.Stats currentStats() {
@@ -274,6 +362,11 @@ public class StatsView extends BorderPane implements Refreshable {
             series.getData().add(new XYChart.Data<>(day.date().format(DAY), day.count()));
         }
         dailyChart.getData().setAll(series);
+        int max = stats.dailyTrend().stream().mapToInt(StatsService.DailyCount::count).max().orElse(1);
+        dailyYAxis.setAutoRanging(false);
+        dailyYAxis.setLowerBound(0);
+        dailyYAxis.setUpperBound(Math.max(3, max + 1));
+        dailyYAxis.setTickUnit(1);
     }
 
     private void renderPie(StatsService.Stats stats) {
@@ -314,6 +407,17 @@ public class StatsView extends BorderPane implements Refreshable {
             improveSeries.getData().add(new XYChart.Data<>(tag, countOf(stats.improveTags(), tag)));
         }
         tagChart.getData().setAll(List.of(goodSeries, badSeries, improveSeries));
+
+        int max = 0;
+        for (String tag : topTags) {
+            max = Math.max(max, countOf(stats.goodTags(), tag));
+            max = Math.max(max, countOf(stats.badTags(), tag));
+            max = Math.max(max, countOf(stats.improveTags(), tag));
+        }
+        tagYAxis.setAutoRanging(false);
+        tagYAxis.setLowerBound(0);
+        tagYAxis.setUpperBound(Math.max(3, max + 1));
+        tagYAxis.setTickUnit(1);
     }
 
     private int countOf(List<StatsService.TagCount> counts, String tag) {

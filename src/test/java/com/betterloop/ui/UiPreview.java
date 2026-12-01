@@ -23,8 +23,8 @@ import java.util.concurrent.CountDownLatch;
  */
 public final class UiPreview {
 
-    private static final int WIDTH = 1180;
-    private static final int HEIGHT = 840;
+    private static final int WIDTH = Integer.getInteger("preview.width", 1180);
+    private static final int HEIGHT = Integer.getInteger("preview.height", 840);
 
     public static void main(String[] args) throws Exception {
         Path outDir = Paths.get("target", "preview");

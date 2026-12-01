@@ -22,6 +22,8 @@ public class MainView extends BorderPane {
         tabs.getTabs().add(tab("统计", statsView, statsView));
         ImportExportView importExportView = new ImportExportView(context);
         tabs.getTabs().add(tab("导入导出", importExportView, importExportView));
+        SettingsView settingsView = new SettingsView(context);
+        tabs.getTabs().add(tab("设置", settingsView, settingsView));
         setCenter(tabs);
     }
 
