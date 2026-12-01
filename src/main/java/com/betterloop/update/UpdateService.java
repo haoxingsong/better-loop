@@ -40,6 +40,8 @@ public class UpdateService {
     public UpdateService() {
         this.client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(15))
+                // 走 HTTP/1.1：GitHub 的下载 CDN 在部分代理/运营商网络下 HTTP/2 会卡住不返回数据
+                .version(HttpClient.Version.HTTP_1_1)
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .build();
     }
@@ -135,7 +137,7 @@ public class UpdateService {
      * 下载安装包到指定目录，带百分比回调；若发布信息里带 digest 会做 SHA256 校验。
      */
     public Path download(Asset asset, Path targetDir, Consumer<Integer> progress) throws UpdateException {
-        if (asset.browserUrl().isBlank()) {
+        if (asset.browserUrl().isBlank() && asset.apiUrl().isBlank()) {
             throw new UpdateException("该版本没有可下载的安装包");
         }
         try {
@@ -147,74 +149,124 @@ public class UpdateService {
         Path temp = targetDir.resolve(safeName + ".part");
         Path target = targetDir.resolve(safeName);
 
-        HttpRequest request = HttpRequest.newBuilder(URI.create(asset.browserUrl()))
+        // 先走 API 地址（api.github.com 会 302 到 CDN，国内网络下比 github.com/…/releases/download 更稳），失败再退回网页地址
+        List<String> candidates = new ArrayList<>();
+        if (!asset.apiUrl().isBlank()) {
+            candidates.add(asset.apiUrl());
+        }
+        if (!asset.browserUrl().isBlank()) {
+            candidates.add(asset.browserUrl());
+        }
+        UpdateException failure = null;
+        for (String url : candidates) {
+            try {
+                transfer(url, temp, asset, progress);
+                failure = null;
+                break;
+            } catch (UpdateException e) {
+                failure = e;
+                cleanup(temp);
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
+        try {
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            cleanup(temp);
+            throw new UpdateException("保存安装包失败：" + e.getMessage(), e);
+        }
+        progress.accept(100);
+        return target;
+    }
+
+    private void transfer(String url, Path temp, Asset asset, Consumer<Integer> progress) throws UpdateException {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofMinutes(10))
                 .header("Accept", "application/octet-stream")
                 .header("User-Agent", "BetterLoop-Updater")
                 .GET()
                 .build();
-        try {
-            HttpResponse<InputStream> response = client.send(request, HttpResponse.BodyHandlers.ofInputStream());
-            if (response.statusCode() != 200) {
-                throw new UpdateException("下载失败（HTTP " + response.statusCode() + "）");
-            }
-            long total = response.headers().firstValueAsLong("Content-Length").orElse(asset.size());
-            MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
-            try (InputStream in = response.body(); OutputStream out = Files.newOutputStream(temp)) {
-                byte[] buffer = new byte[64 * 1024];
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                HttpResponse<InputStream> response = client.send(request,
+                        HttpResponse.BodyHandlers.ofInputStream());
+                if (response.statusCode() != 200) {
+                    throw new UpdateException("下载失败（HTTP " + response.statusCode() + "）");
+                }
+                long total = response.headers().firstValueAsLong("Content-Length").orElse(asset.size());
+                MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
                 long read = 0;
-                int len;
                 int lastPercent = -1;
-                while ((len = in.read(buffer)) > 0) {
-                    out.write(buffer, 0, len);
-                    sha256.update(buffer, 0, len);
-                    read += len;
-                    if (total > 0) {
-                        int percent = (int) Math.min(100, read * 100 / total);
-                        if (percent != lastPercent) {
-                            lastPercent = percent;
-                            progress.accept(percent);
+                try (InputStream in = response.body(); OutputStream out = Files.newOutputStream(temp)) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int len;
+                    while ((len = in.read(buffer)) > 0) {
+                        out.write(buffer, 0, len);
+                        sha256.update(buffer, 0, len);
+                        read += len;
+                        if (total > 0) {
+                            int percent = (int) Math.min(99, read * 100 / total);
+                            if (percent != lastPercent) {
+                                lastPercent = percent;
+                                progress.accept(percent);
+                            }
                         }
                     }
                 }
-            }
-            if (!asset.digest().isBlank()) {
-                String actual = "sha256:" + HexFormat.of().formatHex(sha256.digest());
-                if (!actual.equalsIgnoreCase(asset.digest())) {
-                    Files.deleteIfExists(temp);
-                    throw new UpdateException("安装包校验失败，可能下载不完整，请重试");
+                if (!asset.digest().isBlank()) {
+                    String actual = "sha256:" + HexFormat.of().formatHex(sha256.digest());
+                    if (!actual.equalsIgnoreCase(asset.digest())) {
+                        throw new UpdateException("安装包校验失败，可能下载不完整，请重试");
+                    }
                 }
+                return;
+            } catch (UpdateException e) {
+                if (e.getMessage() != null && e.getMessage().startsWith("安装包校验失败")) {
+                    throw e;
+                }
+                if (attempt == 2) {
+                    throw e;
+                }
+                cleanup(temp);
+            } catch (Exception e) {
+                if (attempt == 2) {
+                    if (e instanceof InterruptedException) {
+                        Thread.currentThread().interrupt();
+                        throw new UpdateException("下载被中断", e);
+                    }
+                    throw new UpdateException("下载失败：" + e.getMessage(), e);
+                }
+                cleanup(temp);
             }
-            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
-            progress.accept(100);
-            return target;
-        } catch (UpdateException e) {
-            throw e;
-        } catch (IOException e) {
-            try {
-                Files.deleteIfExists(temp);
-            } catch (IOException ignored) {
-                // 清理失败不影响主流程
-            }
-            throw new UpdateException("下载失败：" + e.getMessage(), e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new UpdateException("下载被中断", e);
-        } catch (Exception e) {
-            throw new UpdateException("下载失败：" + e.getMessage(), e);
+        }
+    }
+
+    private void cleanup(Path temp) {
+        try {
+            Files.deleteIfExists(temp);
+        } catch (IOException ignored) {
+            // 清理失败不影响主流程
         }
     }
 
     /**
-     * 延迟 3 秒后启动 MSI，让当前进程先退出，避免文件占用导致安装失败。
+     * 延迟 3 秒后启动安装程序，让当前进程先退出，避免文件占用导致安装失败。
+     *
+     * <p>msi 走 msiexec；万一只有 jar 附件（没有 msi），就在资源管理器里定位到文件，让用户手动处理。</p>
      */
-    public void installAsync(Path msi) throws UpdateException {
-        if (!Files.exists(msi)) {
-            throw new UpdateException("安装包不存在：" + msi);
+    public void installAsync(Path installer) throws UpdateException {
+        if (!Files.exists(installer)) {
+            throw new UpdateException("安装包不存在：" + installer);
         }
-        String path = msi.toAbsolutePath().toString().replace("'", "''");
-        String script = "Start-Sleep -Seconds 3; Start-Process -FilePath 'msiexec.exe' "
-                + "-ArgumentList '/i','" + path + "','/passive','/norestart'";
+        String path = installer.toAbsolutePath().toString().replace("'", "''");
+        boolean isMsi = installer.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".msi");
+        String script = isMsi
+                ? "Start-Sleep -Seconds 3; Start-Process -FilePath 'msiexec.exe' "
+                        + "-ArgumentList '/i','" + path + "','/passive','/norestart'"
+                : "Start-Sleep -Seconds 3; Start-Process -FilePath 'explorer.exe' "
+                        + "-ArgumentList '/select,'" + path + "'";
         try {
             new ProcessBuilder("powershell", "-NoProfile", "-NonInteractive",
                     "-WindowStyle", "Hidden", "-Command", script).start();
