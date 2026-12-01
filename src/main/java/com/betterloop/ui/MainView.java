@@ -18,6 +18,8 @@ public class MainView extends BorderPane {
         tabs.getTabs().add(tab("今日", todayView, todayView));
         HistoryView historyView = new HistoryView(context);
         tabs.getTabs().add(tab("历史", historyView, historyView));
+        StatsView statsView = new StatsView(context);
+        tabs.getTabs().add(tab("统计", statsView, statsView));
         setCenter(tabs);
     }
 

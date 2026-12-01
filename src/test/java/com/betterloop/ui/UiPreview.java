@@ -6,6 +6,7 @@ import com.betterloop.model.EntryType;
 import javafx.application.Platform;
 import javafx.embed.swing.SwingFXUtils;
 import javafx.scene.Scene;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.image.WritableImage;
 
 import javax.imageio.ImageIO;
@@ -45,12 +46,26 @@ public final class UiPreview {
                 view.resize(WIDTH, HEIGHT);
                 for (int i = 0; i < view.tabs().getTabs().size(); i++) {
                     view.tabs().getSelectionModel().select(i);
+                    ScrollPane scroll = findScroll(view);
+                    if (scroll != null) {
+                        scroll.setVvalue(0);
+                    }
                     view.applyCss();
                     view.layout();
                     WritableImage image = view.snapshot(null, null);
                     Path file = outDir.resolve("tab-" + i + ".png");
                     ImageIO.write(SwingFXUtils.fromFXImage(image, null), "png", file.toFile());
                     System.out.println("snapshot -> " + file.toAbsolutePath());
+
+                    if (scroll != null) {
+                        scroll.setVvalue(1.0);
+                        view.applyCss();
+                        view.layout();
+                        WritableImage bottom = view.snapshot(null, null);
+                        Path bottomFile = outDir.resolve("tab-" + i + "-bottom.png");
+                        ImageIO.write(SwingFXUtils.fromFXImage(bottom, null), "png", bottomFile.toFile());
+                        System.out.println("snapshot -> " + bottomFile.toAbsolutePath());
+                    }
                 }
                 ctx.close();
             } catch (Exception e) {
@@ -62,6 +77,21 @@ public final class UiPreview {
         latch.await();
         Platform.exit();
         System.exit(0);
+    }
+
+    private static ScrollPane findScroll(javafx.scene.Node node) {
+        if (node instanceof ScrollPane scroll) {
+            return scroll;
+        }
+        if (node instanceof javafx.scene.Parent parent) {
+            for (javafx.scene.Node child : parent.getChildrenUnmodifiable()) {
+                ScrollPane found = findScroll(child);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
     }
 
     private static void seed(AppContext ctx) throws SQLException {

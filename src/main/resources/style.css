@@ -126,6 +126,23 @@
     -fx-text-fill: #B7791F;
 }
 
+.tag-bar {
+    -fx-text-fill: #7FB0FF;
+}
+
+.hot-chip {
+    -fx-background-color: #FDECEC;
+    -fx-text-fill: #D9453D;
+    -fx-background-radius: 10;
+    -fx-padding: 1 8 1 8;
+    -fx-font-size: 11px;
+}
+
+.warn-text {
+    -fx-text-fill: #C2410C;
+    -fx-font-size: 12px;
+}
+
 .stat-value {
     -fx-font-size: 24px;
     -fx-font-weight: bold;
