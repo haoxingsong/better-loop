@@ -1,0 +1,39 @@
+# Build output
+target/
+build/
+out/
+bin/
+
+# Local database (never commit personal journal data)
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# Local configuration that may contain API keys
+config.properties
+*.local.properties
+.env
+*.key
+*.pem
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs / exports produced locally
+*.log
+*.hprof
+/export/
