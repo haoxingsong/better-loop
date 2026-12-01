@@ -43,6 +43,14 @@
       <version>2.17.2</version>
     </dependency>
 
+    <!-- Apache POI 只依赖 log4j-api，补上实现避免启动时打印 StatusLogger 警告 -->
+    <dependency>
+      <groupId>org.apache.logging.log4j</groupId>
+      <artifactId>log4j-core</artifactId>
+      <version>2.21.1</version>
+      <scope>runtime</scope>
+    </dependency>
+
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>

@@ -24,7 +24,6 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.util.Duration;
 
@@ -347,10 +346,6 @@ public class TodayView extends BorderPane implements Refreshable {
             } catch (SQLException ex) {
                 UiUtils.error("保存记录失败：" + ex.getMessage());
             }
-        }
-
-        private Region spacer() {
-            return UiUtils.grow();
         }
     }
 }
